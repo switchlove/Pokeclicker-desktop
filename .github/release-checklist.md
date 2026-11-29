@@ -34,5 +34,6 @@ Use stable releases for broad distribution.
 - [ ] `npm run dist:tux`
 - [ ] `npm run dist:mac`
 - [ ] `npm run dist:win`
+- [ ] Run the **E2E** workflow (Actions → E2E → Run workflow) and confirm it passes on all three runners — covers install, game/client updates and uninstall (see `e2e/README.md`)
 - [ ] Review generated artifact names for consistency
 - [ ] Sanity-check the GitHub release notes before publishing

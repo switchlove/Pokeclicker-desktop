@@ -1,0 +1,18 @@
+{
+  "name": "pokeclicker-desktop-e2e",
+  "private": true,
+  "description": "Install-and-use end-to-end tests for the desktop client on Windows, macOS and Linux. See README.md.",
+  "scripts": {
+    "build": "node lib/build.js",
+    "install-client": "playwright test --project=install",
+    "test": "playwright test --project=client",
+    "bots": "node lib/run-bot-suites.js",
+    "uninstall-client": "playwright test --project=uninstall",
+    "all": "node lib/run-all.js",
+    "report": "playwright show-report"
+  },
+  "devDependencies": {
+    "@playwright/test": "^1.61.0",
+    "adm-zip": "^0.6.1"
+  }
+}

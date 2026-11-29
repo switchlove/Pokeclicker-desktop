@@ -5,19 +5,37 @@
 const { autoUpdater } = require('electron-updater');
 const { app, BrowserWindow, dialog } = require('electron');
 const { Client: DiscordRPCClient } = require('@xhayper/discord-rpc');
+const http = require('http');
 const https = require('https');
 const fs = require('fs');
 const Zip = require('adm-zip');
 const electron = require('electron');
 const clientVersion = app.getVersion();
 
+// Test-only hooks for the e2e suite (e2e/README.md). Inert unless the PCD_TEST_* env vars are set.
+const testEnv = process.env;
+if (testEnv.PCD_TEST_USER_DATA) app.setPath('userData', testEnv.PCD_TEST_USER_DATA);
+if (testEnv.PCD_TEST_DIALOG_ANSWERS) {
+  // Answer dialogs from a queue instead of blocking; an empty queue picks the last button (No / Later / disable)
+  global.__pcdDialogAnswers = JSON.parse(testEnv.PCD_TEST_DIALOG_ANSWERS);
+  global.__pcdDialogs = [];
+  dialog.showMessageBoxSync = (win, opts) => {
+    const options = opts || win;
+    const response = global.__pcdDialogAnswers.length ? global.__pcdDialogAnswers.shift() : (options.buttons || ['OK']).length - 1;
+    global.__pcdDialogs.push({ title: options.title, message: options.message, response });
+    return response;
+  };
+}
+const UPDATE_CHECK_INTERVAL = Number(testEnv.PCD_TEST_UPDATE_INTERVAL_MS) || 36e5;
+const httpGet = (url, cb) => (url.startsWith('http:') ? http : https).get(url, cb);
+
 const dataDir =  (electron.app || electron.remote.app).getPath('userData');
 
 const GAME_FOLDER = 'pokeclicker-new-wave';
 const GAME_DOCS_INDEX = `${GAME_FOLDER}/docs/index.html`;
 const GAME_PACKAGE_JSON = `${GAME_FOLDER}/docs/package.json`;
-const DOWNLOAD_URL = 'https://codeload.github.com/switchlove/pokeclicker/zip/new-wave';
-const VERSION_CHECK_URL = 'https://raw.githubusercontent.com/switchlove/pokeclicker/new-wave/package.json';
+const DOWNLOAD_URL = testEnv.PCD_TEST_DOWNLOAD_URL || 'https://codeload.github.com/switchlove/pokeclicker/zip/new-wave';
+const VERSION_CHECK_URL = testEnv.PCD_TEST_VERSION_URL || 'https://raw.githubusercontent.com/switchlove/pokeclicker/new-wave/package.json';
 
 console.info('Data directory:', dataDir);
 
@@ -212,7 +230,12 @@ if (!isMainInstance) {
   const downloadUpdate = async (initial = false) => {
     const zipFilePath = `${dataDir}/update.zip`;
     const file = fs.createWriteStream(zipFilePath);
-    https.get(DOWNLOAD_URL, async res => {
+    httpGet(DOWNLOAD_URL, async res => {
+      if (res.statusCode !== 200) {
+        res.resume();
+        file.close();
+        return downloadUpdateFailed(initial);
+      }
       let cur = 0;
       let progressPending = false;
       try {
@@ -244,13 +267,13 @@ if (!isMainInstance) {
         fs.unlinkSync(zipFilePath);
 
         if (!extracted) {
-          return downloadUpdateFailed();
+          return downloadUpdateFailed(initial);
         }
 
         try {
           readInstalledVersions();
         } catch (e) {
-          return downloadUpdateFailed();
+          return downloadUpdateFailed(initial);
         }
         startUpdateCheckInterval();
 
@@ -273,11 +296,11 @@ if (!isMainInstance) {
         }
       });
     }).on('error', (e) => {
-      return downloadUpdateFailed();
+      return downloadUpdateFailed(initial);
     });
   }
 
-  const downloadUpdateFailed = () => {
+  const downloadUpdateFailed = (initial = false) => {
     // If client exe updating, return
     if (windowClosed || !mainWindow) return;
 
@@ -291,12 +314,12 @@ if (!isMainInstance) {
     });
 
     if (userResponse == 0) {
-      downloadUpdate();
+      downloadUpdate(initial);
     }
   }
 
   const checkForUpdates = () => {
-    const request = https.get(VERSION_CHECK_URL, res => {
+    const request = httpGet(VERSION_CHECK_URL, res => {
       let body = '';
 
       res.on('data', d => {
@@ -342,7 +365,7 @@ if (!isMainInstance) {
         break;
       case 1:
         // Check again in 1 hour
-        setTimeout(shouldUpdateNowCheck, 36e5)
+        setTimeout(shouldUpdateNowCheck, UPDATE_CHECK_INTERVAL)
         break;
       case 2:
         console.info('Update check disabled, stop checking for updates');
@@ -353,7 +376,7 @@ if (!isMainInstance) {
   const startUpdateCheckInterval = (run_now = false) => {
     // Check for updates every hour
     clearInterval(checkForUpdatesInterval);
-    checkForUpdatesInterval = setInterval(checkForUpdates, 36e5)
+    checkForUpdatesInterval = setInterval(checkForUpdates, UPDATE_CHECK_INTERVAL)
     if (run_now) checkForUpdates();
   }
 
@@ -364,7 +387,7 @@ if (!isMainInstance) {
     if (currentVersion == '0.0.0') throw Error('Must re-download updated version');
     setTimeout(() => {
       startUpdateCheckInterval(true);
-    }, 1e4)
+    }, Math.min(1e4, UPDATE_CHECK_INTERVAL))
   } catch (e) {
     // Game not downloaded yet
     downloadUpdate(true);
@@ -388,6 +411,8 @@ if (!isMainInstance) {
           break;
       }
     });
-    autoUpdater.checkForUpdatesAndNotify()
+    // 'off' keeps e2e runs from hitting the real GitHub releases feed
+    if (testEnv.PCD_TEST_UPDATER_FEED) autoUpdater.setFeedURL({ provider: 'generic', url: testEnv.PCD_TEST_UPDATER_FEED });
+    if (testEnv.PCD_TEST_UPDATER_FEED !== 'off') autoUpdater.checkForUpdatesAndNotify()
   } catch (e) {}
 }

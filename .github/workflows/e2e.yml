@@ -1,0 +1,97 @@
+name: E2E
+
+# Installs the client on real machines and drives it: install, every client feature, the ACSRQ bot
+# suites inside the installed client, then uninstall. Runs on self-hosted runners; setup in e2e/README.md.
+# Manual only: Actions -> E2E -> Run workflow.
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  # Never cancel mid-run: a cancelled job can leave the e2e client installed on the runner
+  cancel-in-progress: false
+
+jobs:
+  e2e:
+    name: E2E (${{ matrix.name }})
+    runs-on: [self-hosted, "${{ matrix.label }}"]
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: windows, label: Windows }
+          - { name: macos, label: macOS }
+          - { name: linux, label: Linux }
+    env:
+      CI: "true"
+      POKECLICKER_DIR: ${{ github.workspace }}/pokeclicker
+    defaults:
+      run:
+        shell: bash
+
+    steps:
+      - name: Checkout desktop client
+        uses: actions/checkout@v5
+
+      - name: Checkout pokeclicker (game build + ACSRQ bot suites)
+        uses: actions/checkout@v5
+        with:
+          repository: switchlove/pokeclicker
+          ref: new-wave
+          path: pokeclicker
+
+      - name: Set up pinned Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version-file: .nvmrc
+
+      - name: Use a virtual display on headless Linux
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ] && [ -z "${DISPLAY:-}" ]; then
+            echo "XVFB=xvfb-run -a" >> "$GITHUB_ENV"
+          fi
+
+      - name: Ensure macOS DMG dependency
+        if: runner.os == 'macOS'
+        run: brew list gettext >/dev/null 2>&1 || brew install gettext
+
+      - name: Install dependencies
+        run: |
+          npm ci
+          npm ci --prefix e2e
+
+      - name: Build e2e installers (current + version-bumped for the self-update test)
+        run: node e2e/lib/build.js
+
+      - name: Install client
+        id: install
+        working-directory: e2e
+        run: npm run install-client
+
+      - name: Client feature specs
+        working-directory: e2e
+        run: $XVFB npm test
+
+      - name: ACSRQ bot suites in the installed client
+        if: always() && steps.install.outcome == 'success'
+        working-directory: e2e
+        run: $XVFB npm run bots
+
+      - name: Uninstall client
+        if: always() && steps.install.outcome != 'skipped'
+        working-directory: e2e
+        run: npm run uninstall-client
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-${{ matrix.name }}
+          path: |
+            e2e/playwright-report/
+            e2e/test-results/
+            pokeclicker/acsrq-testing/*/playwright-report/
+            pokeclicker/acsrq-testing/*/test-results/
+          if-no-files-found: ignore
