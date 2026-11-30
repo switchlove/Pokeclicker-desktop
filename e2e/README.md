@@ -74,7 +74,7 @@ In CI, a failed test is retried once. A new run waits for the current one instea
 
 ## Self-hosted runner setup (once per machine)
 
-Register each machine at **GitHub → switchlove/Pokeclicker-desktop → Settings → Actions → Runners → New self-hosted runner**, and keep the default labels (`self-hosted` plus `Windows` / `macOS` / `Linux`). Electron opens real windows, so the runner must run inside a logged-in desktop session (except on Linux with Xvfb).
+Register each machine at **GitHub → switchlove/Pokeclicker-desktop → Settings → Actions → Runners → New self-hosted runner**, and keep the default labels (`self-hosted` plus `Windows` / `macOS` / `Linux`). Electron opens real windows, so the runner needs a screen to draw on: a logged-in desktop session on Windows and macOS, and a virtual display (Xvfb) on Linux. If a screen locks, sleeps or turns off mid-run, the windows can stop drawing and tests time out, so keep every machine awake and unlocked during runs.
 
 **All machines:** git, and Node 24 (the workflow installs the version from `.nvmrc` itself). Make sure Discord isn't running, or close it before runs.
 
@@ -87,14 +87,72 @@ Register each machine at **GitHub → switchlove/Pokeclicker-desktop → Setting
 - `brew install gettext` (the workflow does this if it's missing).
 - On the first run, accept any prompt that asks to let the runner/terminal control or open apps.
 - The client is copied into `$TMPDIR/pcd-e2e-install`. The build is unsigned, so the quarantine flag is cleared after copying.
+- **Lid closed:** a closed MacBook with no external display goes to sleep, and with no screen the client's windows don't draw. Plug in power and an HDMI "dummy plug" (headless display adapter, via a USB-C adapter if needed). The Mac then runs in clamshell mode with a screen to draw on and to share.
+- **Stay awake and logged in:**
+  - System Settings → Users & Groups → automatically log in as the runner user, so the launchd agent starts after a reboot (needs FileVault off).
+  - Lock Screen → never start the screen saver, turn off the display or require a password.
+  - Energy → prevent automatic sleeping on power adapter.
 
 **Linux (Debian/Ubuntu)**
 - Passwordless sudo for package installs, which the deb install and uninstall need:
   ```sh
   echo "$USER ALL=(root) NOPASSWD: /usr/bin/apt-get, /usr/bin/dpkg" | sudo tee /etc/sudoers.d/pcd-e2e
   ```
-- If the runner has no desktop session (e.g. it runs as a systemd service): `sudo apt-get install -y xvfb`. The workflow uses `xvfb-run` automatically when `DISPLAY` is unset.
+- The workflow always runs the client on X11, even in a Wayland session (it clears `WAYLAND_DISPLAY`). It draws on the runner's `DISPLAY`, or on a throwaway `xvfb-run` display if `DISPLAY` is unset. `sudo apt-get install -y xvfb` either way.
+- **Lid closed:** recommended for a laptop, and it also makes runs watchable (see below).
+  1. Stop the lid and idle from suspending the machine. Set these in `/etc/systemd/logind.conf`, then reboot:
+     ```ini
+     HandleLidSwitch=ignore
+     HandleLidSwitchExternalPower=ignore
+     HandleLidSwitchDocked=ignore
+     ```
+     Then mask the sleep targets:
+     ```sh
+     sudo systemctl mask sleep.target suspend.target hibernate.target hybrid-sleep.target
+     ```
+  2. With the lid shut, the desktop session has no screen, so give the runner its own always-on virtual display `:99` instead, plus a view-only VNC server for it. Replace `RUNNER_USER` with the runner's user:
+     ```sh
+     sudo apt-get install -y xvfb x11vnc openssh-server
+     sudo tee /etc/systemd/system/pcd-xvfb.service <<'EOF'
+     [Unit]
+     Description=Virtual display :99 for the E2E runner
+     [Service]
+     User=RUNNER_USER
+     ExecStart=/usr/bin/Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp
+     Restart=always
+     [Install]
+     WantedBy=multi-user.target
+     EOF
+     sudo tee /etc/systemd/system/pcd-vnc.service <<'EOF'
+     [Unit]
+     Description=View-only VNC of display :99 (localhost only, reach it over SSH)
+     Requires=pcd-xvfb.service
+     After=pcd-xvfb.service
+     [Service]
+     User=RUNNER_USER
+     ExecStart=/usr/bin/x11vnc -display :99 -localhost -rfbport 5901 -viewonly -shared -forever -nopw
+     Restart=always
+     [Install]
+     WantedBy=multi-user.target
+     EOF
+     sudo systemctl enable --now pcd-xvfb pcd-vnc
+     ```
+  3. Install the runner as a service (`sudo ./svc.sh install RUNNER_USER && sudo ./svc.sh start`). Add `DISPLAY=:99` to the runner's `.env`, then restart the runner (`sudo ./svc.sh stop && sudo ./svc.sh start`).
+
+  Xvfb has no window manager, so windows have no title bars and open stacked in the top-left corner.
 - The self-update test is opt-in (`PCD_E2E_LINUX_SELF_UPDATE=1` in the runner's `.env`), because electron-updater installs the deb through pkexec/sudo.
+
+## Watching runs from Windows
+
+- **Windows:** the tests run on that machine's own desktop, so you see them directly. Leave the session unlocked. If you use Remote Desktop to reach it, don't disconnect mid-run: disconnecting locks the session.
+- **macOS:**
+  1. Turn on System Settings → General → Sharing → Screen Sharing.
+  2. Under its ⓘ, turn on "VNC viewers may control screen with password" and set a password.
+  3. Connect from Windows with a VNC viewer (e.g. TigerVNC or RealVNC Viewer) to `<mac-ip>:5900`. You'll see the dummy-plug screen. Look but don't click during a run.
+- **Linux:**
+  1. Open a tunnel from a Windows terminal: `ssh -L 5901:localhost:5901 <user>@<ubuntu-ip>`.
+  2. Point the VNC viewer at `localhost:5901`.
+  3. You'll see display `:99`, view-only. It stays black until a test opens a window. To check the link, run `DISPLAY=:99 xsetroot -solid gray` on the Ubuntu machine; the viewer should turn gray.
 
 ## Known gaps
 

@@ -47,10 +47,14 @@ jobs:
         with:
           node-version-file: .nvmrc
 
-      - name: Use a virtual display on headless Linux
+      # Linux: always run the client on X11, so a Wayland desktop session isn't picked up. Uses the runner's
+      # DISPLAY (e.g. the always-on virtual display from e2e/README.md), or a throwaway Xvfb if there is none.
+      - name: Choose the Linux display
         run: |
-          if [ "$RUNNER_OS" = "Linux" ] && [ -z "${DISPLAY:-}" ]; then
-            echo "XVFB=xvfb-run -a" >> "$GITHUB_ENV"
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            wrap="env -u WAYLAND_DISPLAY XDG_SESSION_TYPE=x11"
+            if [ -z "${DISPLAY:-}" ]; then wrap="$wrap xvfb-run -a"; fi
+            echo "DISPLAY_WRAP=$wrap" >> "$GITHUB_ENV"
           fi
 
       - name: Ensure macOS DMG dependency
@@ -72,12 +76,12 @@ jobs:
 
       - name: Client feature specs
         working-directory: e2e
-        run: $XVFB npm test
+        run: $DISPLAY_WRAP npm test
 
       - name: ACSRQ bot suites in the installed client
         if: always() && steps.install.outcome == 'success'
         working-directory: e2e
-        run: $XVFB npm run bots
+        run: $DISPLAY_WRAP npm run bots
 
       - name: Uninstall client
         if: always() && steps.install.outcome != 'skipped'
