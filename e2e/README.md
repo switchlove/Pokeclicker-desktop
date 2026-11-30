@@ -70,7 +70,11 @@ Each run starts one job per OS (`fail-fast: false`). Each job does the following
 4. Always uninstalls.
 5. Uploads every Playwright report as the `e2e-windows` / `e2e-macos` / `e2e-linux` artifact.
 
-In CI, a failed test is retried once. A new run waits for the current one instead of cancelling it, because a cancelled job can leave the e2e client installed. If you cancel one by hand, run `npm run uninstall-client` on that machine.
+In CI, a failed test is retried once. A new run waits for the current one instead of cancelling it, because a cancelled job can leave the e2e client installed. If you cancel a run, the remaining test steps are skipped but the uninstall step still runs. If a job keeps going after a cancel, stop it on that machine:
+- Stop the runner.
+- Kill the leftover `run-all.js`, `playwright` and `PokeClicker ACSRQ E2E` processes.
+- Run `npm run uninstall-client`, or on Linux `sudo apt-get remove -y pokeclicker-desktop-e2e`.
+- Start the runner again.
 
 ## Self-hosted runner setup (once per machine)
 
@@ -79,6 +83,7 @@ Register each machine at **GitHub → switchlove/Pokeclicker-desktop → Setting
 **All machines:** git, and Node 24 (the workflow installs the version from `.nvmrc` itself). Make sure Discord isn't running, or close it before runs.
 
 **Windows**
+- Install Git for Windows in its default location (`C:\Program Files\Git`). The workflow runs its steps in Git Bash and puts it first on PATH. Otherwise Windows' own `bash.exe` (the WSL launcher) would be used, and it fails if no Linux distro is installed.
 - Run the runner as your normal user, started at logon (Task Scheduler → "At log on" → `run.cmd`), not as a Windows service. Services run in session 0 with no desktop.
 - No admin rights or UAC prompts are needed: the client is installed per-user (`/currentuser`) into `%TEMP%\pcd-e2e-install`.
 

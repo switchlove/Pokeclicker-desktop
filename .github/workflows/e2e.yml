@@ -32,6 +32,15 @@ jobs:
         shell: bash
 
     steps:
+      # Without this, `shell: bash` on Windows can resolve to C:\Windows\System32\bash.exe (the WSL launcher)
+      - name: Use Git Bash on Windows
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $gitBin = "$env:ProgramFiles\Git\bin"
+          if (-not (Test-Path "$gitBin\bash.exe")) { throw "Git Bash not found in $gitBin. Install Git for Windows on the runner." }
+          [IO.File]::AppendAllText($env:GITHUB_PATH, "$gitBin`n")
+
       - name: Checkout desktop client
         uses: actions/checkout@v5
 
@@ -78,8 +87,9 @@ jobs:
         working-directory: e2e
         run: $DISPLAY_WRAP npm test
 
+      # !cancelled(), not always(): runs after failed client specs, but never after the run is cancelled
       - name: ACSRQ bot suites in the installed client
-        if: always() && steps.install.outcome == 'success'
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         working-directory: e2e
         run: $DISPLAY_WRAP npm run bots
 
