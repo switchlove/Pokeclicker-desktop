@@ -130,19 +130,22 @@ async function uninstall() {
 
     if (process.platform === 'win32') {
         run(path.join(path.dirname(info.exe), `Uninstall ${E2E_PRODUCT}.exe`), ['/S']);
-        // NSIS uninstallers re-launch themselves from %TEMP%, so the call above returns before removal finishes
-        await waitUntil(() => !fs.existsSync(info.exe), 60e3, 'the uninstaller to remove the client');
+        // NSIS uninstallers re-launch themselves from %TEMP%, so the call above returns before removal finishes.
+        // The exe goes first; the shortcut and uninstall key follow a moment later.
+        await waitUntil(() => !fs.existsSync(info.exe) && !fs.existsSync(info.shortcut) && !windowsUninstallKeyExists(),
+            60e3, 'the uninstaller to remove the client');
     } else if (process.platform === 'darwin') {
         fs.rmSync(info.app, { recursive: true, force: true });
     } else {
-        run('sudo', ['-n', 'apt-get', 'remove', '-y', E2E_PACKAGE]);
+        run('sudo', ['-n', 'apt-get', 'purge', '-y', E2E_PACKAGE]);
     }
 
     fs.rmSync(STATE_FILE, { force: true });
     return info;
 }
 
-const debInstalled = () => run('dpkg', ['-s', E2E_PACKAGE], { allowFail: true }).status === 0;
+// `dpkg -s` also succeeds for a removed package whose config dpkg still remembers, so check the status itself
+const debInstalled = () => run('dpkg-query', ['-W', '-f=${Status}', E2E_PACKAGE], { allowFail: true }).stdout.trim() === 'install ok installed';
 
 module.exports = {
     install,

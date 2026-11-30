@@ -2,9 +2,13 @@
 const game = require('./game');
 
 async function enterSave(win) {
-    await win.click('.save-container .trainer-card', { timeout: 60e3 });
+    await win.waitForSelector('.save-container .trainer-card', { timeout: 60e3 });
+    // ACSRQ hooks Game.start on window 'load'; clicking before that starts the game without ACSRQ
+    await win.waitForLoadState('load', { timeout: 60e3 });
+    await win.click('.save-container .trainer-card');
     await win.waitForFunction(
-        () => typeof App !== 'undefined' && App.game && App.game.party && App.game.party.caughtPokemon.length > 0,
+        () => typeof App !== 'undefined' && App.game && App.game.party && App.game.party.caughtPokemon.length > 0
+            && !!document.querySelector('#settingsModal a[href="#settings-acsrq"]'),
         undefined,
         { timeout: 60e3 },
     );

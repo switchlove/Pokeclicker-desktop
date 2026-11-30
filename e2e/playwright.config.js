@@ -19,8 +19,9 @@ module.exports = defineConfig({
     outputDir: 'test-results',
     globalTeardown: './lib/cleanup.js',
     projects: [
-        { name: 'install', testMatch: /install\.setup\.js$/ },
+        // No retries for install/uninstall: a second attempt starts from a half-changed machine and can't pass
+        { name: 'install', testMatch: /install\.setup\.js$/, retries: 0 },
         { name: 'client', testMatch: /\.spec\.js$/ },
-        { name: 'uninstall', testMatch: /uninstall\.teardown\.js$/ },
+        { name: 'uninstall', testMatch: /uninstall\.teardown\.js$/, retries: 0 },
     ],
 });
